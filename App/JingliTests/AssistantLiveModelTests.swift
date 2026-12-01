@@ -12,6 +12,59 @@ import JingliCore
 ///
 /// 跑在内存库上，不会碰真实数据。
 final class AssistantLiveModelTests: XCTestCase {
+    /// 让真模型建项目并往里加任务，确认它知道新加的 project_add。
+    @MainActor
+    func testLiveModelCreatesProjectWithTasks() async throws {
+        guard Self.liveEnabled else {
+            throw XCTSkip("放一个 /tmp/jingli-live-llm.on 再跑（连真模型）")
+        }
+        let config = LLMConfigStore.fromEnvironment() ?? LLMConfigStore.load()
+        guard config.isReady else {
+            throw XCTSkip("没有可用的模型配置（Keychain / 环境变量都没有 key）")
+        }
+
+        let database = try JingliDatabase.inMemory()
+        let historyURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("jingli-live-project.json")
+        let model = AssistantModel(
+            database: database,
+            config: config,
+            historyURL: historyURL,
+            onChange: {}
+        )
+
+        let name = "助手联调项目"
+        model.send("新建一个项目「\(name)」，往里面加两件主线任务：读文档、写结论")
+
+        let deadline = Date().addingTimeInterval(180)
+        while model.busy, Date() < deadline {
+            try await _Concurrency.Task.sleep(for: .milliseconds(300))
+        }
+        XCTAssertFalse(model.busy, "模型调用超时（180 秒）")
+
+        let store = WorkspaceStore(database: database)
+        let project = try XCTUnwrap(
+            store.listProjects().first { $0.name == name },
+            "模型没有建项目。对话：\(model.chat.map(\.text))"
+        )
+        let tasks = try store.tasks(projectID: project.id)
+        XCTAssertEqual(tasks.count, 2, "应该往项目里加两件任务，实际 \(tasks.map(\.title))")
+
+        let tools = model.chat.flatMap(\.tools).map(\.name)
+        XCTAssertTrue(tools.contains("project_add"), "工具里应该有 project_add：\(tools)")
+        XCTAssertTrue(tools.contains("task_add"), "工具里应该有 task_add：\(tools)")
+
+        let transcript = """
+        模型：\(config.model)
+        工具：\(tools.joined(separator: ", "))
+        项目：\(project.name)（\(project.color)）
+        任务：\(tasks.map(\.title).joined(separator: "、"))
+        回复：\(model.chat.last?.text ?? "")
+        """
+        try? transcript.write(to: URL(fileURLWithPath: "/tmp/jingli-live-project.txt"),
+                              atomically: true, encoding: .utf8)
+    }
+
     /// 验证 App 进程真的能读到我写进 Keychain + UserDefaults 的那份配置。
     /// xcodebuild 不会把 shell 环境带进测试进程，用一个标记文件当开关。
     private static var liveEnabled: Bool {

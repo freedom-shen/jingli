@@ -391,7 +391,8 @@ struct AssistantView: View {
             HStack {
                 Text("今天").font(.system(size: 12.5, weight: .semibold))
                 Spacer()
-                Text(DayKey.make().suffix(5)).font(.system(size: 11)).foregroundStyle(Theme.textSecondary.opacity(0.8))
+                // 不写日期：截图基线会随「今天」漂移；件数同样有用且稳定
+                Text("\(tasks.count) 件").font(.system(size: 11)).foregroundStyle(Theme.textSecondary.opacity(0.8))
             }
             .padding(.bottom, 12)
 

@@ -56,9 +56,12 @@ public enum ToolCatalog {
         ),
         ToolSpec(
             name: "task_list",
-            summary: "列出未完成任务；includeDone 为 true 时含已完成。",
+            summary: "列出未完成任务；includeDone 为 true 时含已完成。只看某个项目就传 projectId（先 project_list 拿 id）。",
             method: "task.list",
-            schema: object(["includeDone": boolean("是否包含已完成")], required: [])
+            schema: object([
+                "includeDone": boolean("是否包含已完成"),
+                "projectId": string("只看这个项目里的任务"),
+            ], required: [])
         ),
         ToolSpec(
             name: "day_add",
@@ -67,6 +70,16 @@ public enum ToolCatalog {
             schema: object([
                 "taskIds": array("任务 id 列表", of: "string"),
             ], required: ["taskIds"])
+        ),
+        ToolSpec(
+            name: "project_add",
+            summary: "新建项目。项目里的任务只能是主线；建完再往里加任务就传 project 名。",
+            method: "project.create",
+            schema: object([
+                "name": string("项目名称，最多 40 字"),
+                "description": string("项目说明，可为空"),
+                "color": enumeration(["sage", "amber", "blue", "rose", "violet", "slate"], "项目颜色"),
+            ], required: ["name"])
         ),
         ToolSpec(
             name: "project_list",

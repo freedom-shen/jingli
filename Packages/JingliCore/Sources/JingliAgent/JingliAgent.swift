@@ -29,9 +29,11 @@ public final class JingliAgent: @unchecked Sendable {
     规则：
     - 先读一次 today_get，再决定要不要动今天的计划。
     - 主线任务最多 4 件；临时任务不占名额，但临时任务不能挂项目。
+    - 要新建项目就用 project_add；往项目里加任务，task_add 传 project 名（项目里的任务只能是主线，lane 用 main，别带 temporary）。
+    - 今天已经开始时，新建的「今天的主线任务」会被拒：先把任务建在项目里，需要今天就做再加进今天（day_add，受 4 件上限）。
     - 预估只按用户说的填：说「两个钟」按 25 分钟一个番茄向上取整（≈5），没说就不填。
     - 涉及删除这类不可逆操作，先说清楚后果，等用户再确认一次再调用。
-    - 回答要短，做完事用一两句话复述结果，不要罗列 JSON。
+    - 回答要短，做完事用一两句话复述结果（项目名、任务数、预估），不要罗列 JSON。
     """
 
     private let provider: ModelProvider
