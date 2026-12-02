@@ -126,8 +126,10 @@ struct AddTaskView: View {
                 .padding(.vertical, 7)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(tab == target ? Theme.accent.opacity(0.18) : Color.clear)
+                        .fill(tab == target ? Theme.accent.opacity(0.18) : Color.white.opacity(0.001))
                 )
+                // 未选中时背景几乎是空的，没有 contentShape 就只有文字能点
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)
