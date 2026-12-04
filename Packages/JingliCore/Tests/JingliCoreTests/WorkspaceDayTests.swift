@@ -430,3 +430,78 @@ extension WorkspaceDayTests {
         }
     }
 }
+
+/// 未开工的计划里混进已完成的任务：不该让「开启一天」整批失败。
+final class DayPlanCompletedTaskTests: XCTestCase {
+    private func makeStore() throws -> (WorkspaceStore, JingliDatabase) {
+        let database = try JingliDatabase.inMemory()
+        return (WorkspaceStore(database: database), database)
+    }
+
+    func testSnapshotDropsCompletedTasksFromUnstartedPlan() throws {
+        let (store, _) = try makeStore()
+        let today = DayKey.make()
+        let keep = try store.createTask(title: "还在做", lane: "temporary")
+        let done = try store.createTask(title: "早做完了", lane: "temporary")
+        try store.saveDaySelection(taskIDs: [keep.id, done.id], today: today)
+        _ = try store.toggleTask(id: done.id)
+
+        let snapshot = try store.snapshot(today: today)
+        XCTAssertEqual(snapshot.selection, [keep.id], "已完成的那条要自动剔掉")
+        XCTAssertFalse(snapshot.dayStarted)
+    }
+
+    func testStartDaySucceedsWhenSelectionHadCompletedTask() throws {
+        let (store, _) = try makeStore()
+        let today = DayKey.make()
+        let keep = try store.createTask(title: "还在做", lane: "temporary")
+        let done = try store.createTask(title: "早做完了", lane: "temporary")
+        try store.saveDaySelection(taskIDs: [keep.id, done.id], today: today)
+        _ = try store.toggleTask(id: done.id)
+
+        // 即使调用方还把那条已完成的 id 传进来，也不该抛 taskCompleted
+        XCTAssertNoThrow(try store.startDay(taskIDs: [keep.id, done.id], today: today))
+
+        let snapshot = try store.snapshot(today: today)
+        XCTAssertTrue(snapshot.dayStarted)
+        XCTAssertEqual(snapshot.todayTasks.map(\.id), [keep.id])
+    }
+
+    func testStartDayWithOnlyCompletedTasksSaysPickSomething() throws {
+        let (store, _) = try makeStore()
+        let today = DayKey.make()
+        let done = try store.createTask(title: "早做完了", lane: "temporary")
+        try store.saveDaySelection(taskIDs: [done.id], today: today)
+        _ = try store.toggleTask(id: done.id)
+
+        XCTAssertThrowsError(try store.startDay(taskIDs: [done.id], today: today)) { error in
+            XCTAssertEqual((error as? DayPlanError)?.errorDescription, DayPlanError.emptySelection.errorDescription)
+        }
+    }
+
+    func testStartedDayKeepsCompletedTasksInPlan() throws {
+        let (store, _) = try makeStore()
+        let today = DayKey.make()
+        let task = try store.createTask(title: "今天做的", lane: "temporary")
+        try store.startDay(taskIDs: [task.id], today: today)
+        _ = try store.toggleTask(id: task.id)
+
+        let snapshot = try store.snapshot(today: today)
+        XCTAssertEqual(snapshot.todayTasks.map(\.id), [task.id], "已开工的当天要留着刚完成的任务")
+        XCTAssertEqual(try store.pruneCompletedFromPlan(today: today), 0)
+    }
+}
+
+extension DayPlanCompletedTaskTests {
+    func testPlanningDropsCompletedTasksInsteadOfFailing() throws {
+        let database = try JingliDatabase.inMemory()
+        let store = WorkspaceStore(database: database)
+        let today = DayKey.make()
+        let keep = try store.createTask(title: "还在做", lane: "temporary")
+        let done = try store.createTask(title: "早做完了", lane: "temporary")
+        _ = try store.toggleTask(id: done.id)
+
+        XCTAssertNoThrow(try store.saveDaySelection(taskIDs: [keep.id, done.id], today: today))
+        XCTAssertEqual(try store.snapshot(today: today).selection, [keep.id])
+    }
+}

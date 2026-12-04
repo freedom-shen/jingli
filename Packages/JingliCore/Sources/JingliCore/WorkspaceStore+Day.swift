@@ -98,6 +98,9 @@ public extension WorkspaceStore {
     }
 
     func snapshot(today: String = DayKey.make()) throws -> TodaySnapshot {
+        // 未开工的计划里可能躺着早就做完的事（比如前一天预演勾上、然后从项目页完成了）；
+        // 不清掉的话「开启一天」会报「已完成的任务不能加入今日计划」，界面上还看不出是哪条。
+        _ = try? pruneCompletedFromPlan(today: today)
         let projects = try listProjects()
         let groups = try dayStartGroups()
         let todayTasks = try todayTasks(today: today)
@@ -132,9 +135,11 @@ public extension WorkspaceStore {
         taskIDs: [String],
         today: String = DayKey.make()
     ) throws {
-        let tasks = taskIDs.isEmpty
+        // 已完成的任务不该被排进来：静默剔掉，别拿「已完成的任务不能加入今日计划」去砸用户
+        let plannable = try removingCompleted(taskIDs)
+        let tasks = plannable.isEmpty
             ? []
-            : try validateSelection(taskIDs, today: today, checkCompletedSlots: false)
+            : try validateSelection(plannable, today: today, checkCompletedSlots: false)
 
         try database.queue.write { db in
             let now = Self.timestamp()
@@ -154,7 +159,12 @@ public extension WorkspaceStore {
         taskIDs: [String],
         today: String = DayKey.make()
     ) throws {
-        let tasks = try validateSelection(taskIDs, today: today, checkCompletedSlots: true)
+        try pruneCompletedFromPlan(today: today)
+        let tasks = try validateSelection(
+            try removingCompleted(taskIDs),
+            today: today,
+            checkCompletedSlots: true
+        )
         let unique = tasks.map(\.id)
         let placeholders = Array(repeating: "?", count: unique.count).joined(separator: ",")
 
@@ -182,6 +192,53 @@ public extension WorkspaceStore {
                 arguments: [today, now]
             )
         }
+    }
+
+    /// 未开工的计划里剔除已完成的任务，返回剔掉几条。
+    /// 已开工的当天不动：那时候完成的任务还要占着主线名额、也要留在今日记录里。
+    @discardableResult
+    func pruneCompletedFromPlan(today: String = DayKey.make()) throws -> Int {
+        try database.queue.write { db in
+            let started = try Bool.fetchOne(
+                db,
+                sql: "SELECT started FROM day_plan WHERE date = ?",
+                arguments: [today]
+            ) ?? false
+            guard !started else { return 0 }
+
+            let stale = try String.fetchAll(
+                db,
+                sql: """
+                SELECT d.task_id FROM day_plan_task d
+                JOIN task t ON t.id = d.task_id
+                WHERE d.date = ? AND t.done = 1
+                """,
+                arguments: [today]
+            )
+            guard !stale.isEmpty else { return 0 }
+
+            let placeholders = Array(repeating: "?", count: stale.count).joined(separator: ",")
+            try db.execute(
+                sql: "DELETE FROM day_plan_task WHERE date = ? AND task_id IN (\(placeholders))",
+                arguments: StatementArguments([today] + stale)
+            )
+            return stale.count
+        }
+    }
+
+    /// 把已经做完的 id 从候选里去掉，别让整批「开启一天」栽在其中一条上。
+    private func removingCompleted(_ taskIDs: [String]) throws -> [String] {
+        guard !taskIDs.isEmpty else { return [] }
+        let placeholders = Array(repeating: "?", count: taskIDs.count).joined(separator: ",")
+        let doneIDs = Set(try database.queue.read { db in
+            try String.fetchAll(
+                db,
+                sql: "SELECT id FROM task WHERE done = 1 AND id IN (\(placeholders))",
+                arguments: StatementArguments(taskIDs)
+            )
+        })
+        guard !doneIDs.isEmpty else { return taskIDs }
+        return taskIDs.filter { !doneIDs.contains($0) }
     }
 
     /// 把已有任务追加进今天：不复制任务、不改 lane 和项目归属，只挂到今日计划。
